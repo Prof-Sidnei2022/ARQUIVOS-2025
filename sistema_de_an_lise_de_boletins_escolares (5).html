@@ -1,0 +1,2219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EduAnalytics — Sistema de Análise de Boletins</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- PapaParse para leitura de CSV -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <!-- SheetJS (XLSX) para leitura de Excel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- PDF.js para leitura de Boletins em PDF (ISEDUC/SEDUC-PI) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <script>
+        // Configura o Worker do PDF.js
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        // Inicializa o tema antes da renderização para evitar flash claro/escuro
+        (function initThemeEarly() {
+            try {
+                const savedTheme = localStorage.getItem('eduanalytics-theme');
+                const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+                    document.documentElement.classList.add('dark');
+                } else {
+                    document.documentElement.classList.remove('dark');
+                }
+            } catch (e) {}
+        })();
+
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            200: '#bfdbfe',
+                            300: '#93c5fd',
+                            400: '#60a5fa',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            900: '#1e3a8a',
+                            950: '#172554',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Regras de Impressão / Geração de PDF Oficial (isola exclusivamente o relatório A4) */
+        @media print {
+            * {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+                color-adjust: exact !important;
+            }
+            html, body {
+                background: #ffffff !important;
+                color: #0f172a !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                height: auto !important;
+                overflow: visible !important;
+            }
+            /* Oculta toda a interface interativa e modais */
+            #app-shell,
+            #toast-container,
+            #modal-manual,
+            #modal-export,
+            #modal-report-preview {
+                display: none !important;
+            }
+            /* Exibe apenas o container do relatório oficial */
+            #print-report-container {
+                display: block !important;
+                position: static !important;
+                width: 100% !important;
+                background: #ffffff !important;
+                color: #0f172a !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            @page {
+                size: A4 portrait;
+                margin: 12mm;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased min-h-screen flex flex-col transition-colors duration-200">
+
+    <!-- Container Exclusivo para Impressão / PDF Oficial -->
+    <div id="print-report-container" class="hidden"></div>
+
+    <!-- Notificações / Toast Container -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Wrapper Principal da Aplicação (Oculto automaticamente na impressão) -->
+    <div id="app-shell" class="min-h-screen flex flex-col">
+
+        <!-- Cabeçalho Principal -->
+        <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-sm transition-colors duration-200">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex flex-col sm:flex-row justify-between items-center py-3.5 gap-4">
+                    <div class="flex items-center gap-3.5">
+                        <!-- Logotipo Oficial EduAnalytics (Escudo + Capelo + Monograma E + Seta Ascendente) -->
+                        <div class="w-12 h-12 rounded-xl bg-slate-50 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 p-1.5 flex items-center justify-center shadow-sm shrink-0">
+                            <svg viewBox="0 0 120 120" class="w-full h-full overflow-visible" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo EduAnalytics">
+                                <defs>
+                                    <linearGradient id="eduLogoGradHeader" x1="15" y1="105" x2="105" y2="15" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#1d4ed8" />
+                                        <stop offset="50%" stop-color="#0ea5e9" />
+                                        <stop offset="100%" stop-color="#10b981" />
+                                    </linearGradient>
+                                </defs>
+                                <!-- Capelo de Formatura -->
+                                <path d="M60 8L28 21L60 33L92 21L60 8Z" fill="url(#eduLogoGradHeader)" />
+                                <path d="M40 27V36C40 36 49 42 60 42C71 42 80 36 80 36V27L60 35L40 27Z" fill="url(#eduLogoGradHeader)" />
+                                <path d="M88 22.5V35" stroke="url(#eduLogoGradHeader)" stroke-width="3" stroke-linecap="round" />
+                                <circle cx="88" cy="36.5" r="2.5" fill="url(#eduLogoGradHeader)" />
+                                <!-- Escudo Acadêmico -->
+                                <path d="M32 39V63C32 82.5 44.5 96.5 60 103C75.5 96.5 88 82.5 88 63V51" stroke="url(#eduLogoGradHeader)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                <!-- Letra 'E' Estilizada -->
+                                <path d="M72 48H47V78H66" stroke="url(#eduLogoGradHeader)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M47 63H68" stroke="url(#eduLogoGradHeader)" stroke-width="6.5" stroke-linecap="round" />
+                                <!-- Seta Ascendente de Análise -->
+                                <path d="M18 98L46 72L60 83L96 42" stroke="url(#eduLogoGradHeader)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M80 40H99V59" fill="url(#eduLogoGradHeader)" />
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="flex items-baseline tracking-tight">
+                                <span class="text-xl sm:text-2xl font-extrabold text-blue-950 dark:text-white">Edu</span>
+                                <span class="text-xl sm:text-2xl font-medium text-blue-900 dark:text-sky-400">Analytics</span>
+                            </div>
+                            <p class="text-[10px] sm:text-[11px] font-semibold uppercase tracking-widest text-slate-500 dark:text-slate-400">Sistema de Análise de Boletins</p>
+                        </div>
+                    </div>
+
+                    <!-- Ações Rápidas do Cabeçalho -->
+                    <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+                        <button onclick="openExportModal('all')" class="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors shadow-sm">
+                            <i data-lucide="file-output" class="w-4 h-4"></i>
+                            <span>Exportar por Trimestre</span>
+                        </button>
+                        
+                        <button onclick="openModal('modal-manual')" class="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 rounded-xl transition-colors border border-slate-300 dark:border-slate-700 shadow-sm">
+                            <i data-lucide="user-plus" class="w-4 h-4"></i>
+                            <span>Adicionar Nota</span>
+                        </button>
+
+                        <!-- Botão Alternar Modo Claro / Escuro -->
+                        <button id="theme-toggle-btn" onclick="toggleDarkMode()" title="Alternar Modo Escuro / Claro" aria-label="Alternar Modo Escuro ou Claro"
+                            class="inline-flex items-center justify-center p-2.5 text-slate-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm">
+                            <i data-lucide="moon" class="w-4 h-4 block dark:hidden"></i>
+                            <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Conteúdo Principal -->
+        <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+            <!-- Seção de Upload de Boletins (Drag & Drop) -->
+            <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm transition-colors duration-200">
+                <div class="flex flex-col lg:flex-row gap-6 items-stretch">
+                    <!-- Área Drag & Drop -->
+                    <div id="drop-zone" 
+                        ondragover="handleDragOver(event)" 
+                        ondragleave="handleDragLeave(event)" 
+                        ondrop="handleDrop(event)"
+                        onclick="document.getElementById('file-upload').click()"
+                        class="flex-1 border-2 border-dashed border-brand-300 dark:border-brand-500/40 hover:border-brand-500 dark:hover:border-brand-400 bg-brand-50/40 dark:bg-brand-950/20 hover:bg-brand-50/80 dark:hover:bg-brand-950/35 rounded-2xl p-6 text-center cursor-pointer transition-all flex flex-col items-center justify-center group">
+                        
+                        <div class="w-14 h-14 rounded-2xl bg-brand-100 dark:bg-brand-900/50 text-brand-600 dark:text-brand-400 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                            <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+                        </div>
+                        
+                        <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                            Envie o Boletim Escolar (PDF, Excel ou CSV)
+                        </h2>
+                        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-lg mt-1">
+                            Arraste e solte o arquivo da <strong>Ficha de Rendimento (ISEDUC/SEDUC-PI)</strong> aqui ou <span class="text-brand-600 dark:text-brand-400 font-semibold underline">clique para selecionar</span>. Você pode enviar vários PDFs de disciplinas diferentes simultaneamente!
+                        </p>
+                        
+                        <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-300">
+                            <span class="px-2.5 py-1 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center gap-1">
+                                <i data-lucide="file-text" class="w-3.5 h-3.5 text-rose-500 dark:text-rose-400"></i> PDF ISEDUC
+                            </span>
+                            <span class="px-2.5 py-1 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center gap-1">
+                                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"></i> XLSX / CSV
+                            </span>
+                            <label onclick="event.stopPropagation()" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/80">
+                                <input type="checkbox" id="append-mode" checked class="rounded text-brand-600 focus:ring-brand-500 dark:bg-slate-900 dark:border-slate-600">
+                                <span class="text-slate-700 dark:text-slate-200">Acumular disciplinas ao importar</span>
+                            </label>
+                        </div>
+
+                        <input type="file" id="file-upload" accept=".pdf, .csv, .xlsx, .xls" multiple class="hidden" onchange="handleFileUpload(event)">
+                    </div>
+
+                    <!-- Painel Lateral de Configurações e Metadados -->
+                    <div class="lg:w-96 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between space-y-4">
+                        <div>
+                            <div class="flex items-center justify-between mb-3">
+                                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Configuração de Avaliação</span>
+                                <span id="loaded-files-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">0 disciplinas</span>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-3">
+                                <!-- Média Mínima de Aprovação -->
+                                <div>
+                                    <label for="passing-grade" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Média Mínima</label>
+                                    <input type="number" id="passing-grade" value="6.0" step="0.5" min="0" max="10" onchange="recalculateAll()"
+                                        class="w-full px-3 py-1.5 text-sm font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+
+                                <!-- Regime Escolar -->
+                                <div>
+                                    <label for="school-regime" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Regime</label>
+                                    <select id="school-regime" onchange="toggleRegimeUI(); recalculateAll();"
+                                        class="w-full px-2.5 py-1.5 text-sm font-medium text-slate-900 dark:text-white bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                                        <option value="trimestral" selected>Trimestral (ISEDUC)</option>
+                                        <option value="bimestral">Bimestral (4 Bim.)</option>
+                                        <option value="semestral">Semestral (2 Sem.)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- Resumo da Escola / Turma / Ano Letivo Detectado -->
+                            <div id="metadata-box" class="mt-4 p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700/80 text-xs space-y-1">
+                                <p class="font-semibold text-slate-800 dark:text-slate-100 truncate" id="meta-school">Nenhum boletim ativo</p>
+                                <p class="text-slate-500 dark:text-slate-400 truncate" id="meta-class">Turma: —</p>
+                                <p class="text-slate-500 dark:text-slate-400 truncate" id="meta-subjects">Disciplinas: —</p>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-2 border-t border-slate-200/80 dark:border-slate-700 text-xs">
+                            <button onclick="downloadTemplateCSV()" class="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
+                                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                <span>Modelo CSV</span>
+                            </button>
+                            <button onclick="clearData()" class="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 transition-colors">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                <span>Limpar Boletins</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Cards de Resumo Estatístico -->
+            <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <!-- Total de Alunos -->
+                <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex items-center justify-between transition-colors">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total de Alunos</p>
+                        <h3 id="stat-total-students" class="text-2xl font-bold text-slate-900 dark:text-white mt-1">0</h3>
+                        <p id="stat-total-records" class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">0 registros</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                        <i data-lucide="users" class="w-5 h-5"></i>
+                    </div>
+                </div>
+
+                <!-- Recuperação 1º Trimestre -->
+                <div onclick="switchTab('p1')" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-500/60 p-4 shadow-sm flex items-center justify-between transition-all group">
+                    <div>
+                        <p id="card-label-p1" class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 group-hover:text-amber-700 dark:group-hover:text-amber-400">Rec. 1º Trimestre</p>
+                        <h3 id="stat-rec-p1" class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">0</h3>
+                        <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">abaixo da média</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                        <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                    </div>
+                </div>
+
+                <!-- Recuperação 2º Trimestre -->
+                <div onclick="switchTab('p2')" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-orange-300 dark:hover:border-orange-500/60 p-4 shadow-sm flex items-center justify-between transition-all group">
+                    <div>
+                        <p id="card-label-p2" class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 group-hover:text-orange-700 dark:group-hover:text-orange-400">Rec. 2º Trimestre</p>
+                        <h3 id="stat-rec-p2" class="text-2xl font-bold text-orange-600 dark:text-orange-400 mt-1">0</h3>
+                        <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">abaixo da média</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                        <i data-lucide="alert-circle" class="w-5 h-5"></i>
+                    </div>
+                </div>
+
+                <!-- Recuperação 3º Trimestre -->
+                <div id="card-stat-p3" onclick="switchTab('p3')" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-500/60 p-4 shadow-sm flex items-center justify-between transition-all group">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 group-hover:text-purple-700 dark:group-hover:text-purple-400">Rec. 3º Trimestre</p>
+                        <h3 id="stat-rec-p3" class="text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1">0</h3>
+                        <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">abaixo da média</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                        <i data-lucide="clock-alert" class="w-5 h-5"></i>
+                    </div>
+                </div>
+
+                <!-- Recuperação Final / Anual -->
+                <div onclick="switchTab('anual')" class="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-500/60 p-4 shadow-sm flex items-center justify-between transition-all group">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 group-hover:text-rose-700 dark:group-hover:text-rose-400">Rec. no Ano (MA)</p>
+                        <h3 id="stat-rec-anual" class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">0</h3>
+                        <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">prova final / exame</p>
+                    </div>
+                    <div class="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                        <i data-lucide="x-octagon" class="w-5 h-5"></i>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Barra de Navegação (Abas) + Filtros + Exportação -->
+            <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden transition-colors duration-200">
+                
+                <!-- Abas -->
+                <div class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 px-4 pt-3 flex flex-wrap items-center justify-between gap-4">
+                    <nav class="flex space-x-1 sm:space-x-2 overflow-x-auto pb-3 sm:pb-0" aria-label="Abas de Análise">
+                        <button id="tab-btn-all" onclick="switchTab('all')" class="tab-btn active px-3.5 py-2.5 text-sm font-semibold rounded-t-xl border-b-2 border-brand-600 dark:border-brand-400 text-brand-600 dark:text-brand-400 bg-white dark:bg-slate-900 whitespace-nowrap flex items-center gap-2 transition-all">
+                            <i data-lucide="layout-list" class="w-4 h-4"></i>
+                            <span>Visão Geral</span>
+                        </button>
+                        <button id="tab-btn-p1" onclick="switchTab('p1')" class="tab-btn px-3.5 py-2.5 text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800/60 whitespace-nowrap flex items-center gap-2 transition-all">
+                            <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                            <span id="tab-label-p1">Rec. 1º Trimestre</span>
+                            <span id="badge-tab-p1" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 font-semibold">0</span>
+                        </button>
+                        <button id="tab-btn-p2" onclick="switchTab('p2')" class="tab-btn px-3.5 py-2.5 text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800/60 whitespace-nowrap flex items-center gap-2 transition-all">
+                            <span class="w-2 h-2 rounded-full bg-orange-500"></span>
+                            <span id="tab-label-p2">Rec. 2º Trimestre</span>
+                            <span id="badge-tab-p2" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-orange-100 dark:bg-orange-950/80 text-orange-800 dark:text-orange-300 font-semibold">0</span>
+                        </button>
+                        <button id="tab-btn-p3" onclick="switchTab('p3')" class="tab-btn px-3.5 py-2.5 text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800/60 whitespace-nowrap flex items-center gap-2 transition-all">
+                            <span class="w-2 h-2 rounded-full bg-purple-500"></span>
+                            <span>Rec. 3º Trimestre</span>
+                            <span id="badge-tab-p3" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300 font-semibold">0</span>
+                        </button>
+                        <button id="tab-btn-anual" onclick="switchTab('anual')" class="tab-btn px-3.5 py-2.5 text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800/60 whitespace-nowrap flex items-center gap-2 transition-all">
+                            <span class="w-2 h-2 rounded-full bg-rose-600"></span>
+                            <span>Rec. no Ano (MA)</span>
+                            <span id="badge-tab-anual" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 font-semibold">0</span>
+                        </button>
+                    </nav>
+
+                    <div class="pb-3 sm:pb-2 flex flex-wrap items-center gap-2">
+                        <button onclick="openExportModal(currentTab)" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 dark:hover:bg-brand-900/60 border border-brand-200 dark:border-brand-800/70 rounded-xl transition-colors">
+                            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+                            <span>Opções de Relatório</span>
+                        </button>
+                        <button onclick="exportPeriodCSV(currentTab, true)" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/70 rounded-xl transition-colors">
+                            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+                            <span>CSV Rápido</span>
+                        </button>
+                        <button onclick="printPeriodReport(currentTab, true, false)" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl transition-colors shadow-sm">
+                            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+                            <span>PDF / Imprimir</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Barra de Filtros -->
+                <div class="p-4 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-3 justify-between items-center">
+                    <div class="relative w-full sm:w-80">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                        <input type="text" id="search-input" oninput="renderDashboard()" placeholder="Buscar por nome do estudante ou turma..."
+                            class="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all">
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                        <select id="filter-subject" onchange="renderDashboard()"
+                            class="w-full sm:w-52 px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500 outline-none">
+                            <option value="">Todas as Disciplinas</option>
+                        </select>
+
+                        <select id="filter-class" onchange="renderDashboard()"
+                            class="w-full sm:w-48 px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500 outline-none">
+                            <option value="">Todas as Turmas</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Área de Conteúdo Dinâmico das Abas -->
+                <div id="dashboard-content" class="p-0">
+                    <!-- Estado Vazio Inicial Limpo (Sem dados fictícios) com Logo Oficial -->
+                    <div id="empty-state" class="py-14 px-4 text-center">
+                        <div class="w-24 h-24 mx-auto mb-3 flex items-center justify-center">
+                            <svg viewBox="0 0 120 120" class="w-full h-full drop-shadow-sm" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Emblema EduAnalytics">
+                                <defs>
+                                    <linearGradient id="eduLogoGradEmpty" x1="15" y1="105" x2="105" y2="15" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#1d4ed8" />
+                                        <stop offset="50%" stop-color="#0ea5e9" />
+                                        <stop offset="100%" stop-color="#10b981" />
+                                    </linearGradient>
+                                </defs>
+                                <path d="M60 8L28 21L60 33L92 21L60 8Z" fill="url(#eduLogoGradEmpty)" />
+                                <path d="M40 27V36C40 36 49 42 60 42C71 42 80 36 80 36V27L60 35L40 27Z" fill="url(#eduLogoGradEmpty)" />
+                                <path d="M88 22.5V35" stroke="url(#eduLogoGradEmpty)" stroke-width="3" stroke-linecap="round" />
+                                <circle cx="88" cy="36.5" r="2.5" fill="url(#eduLogoGradEmpty)" />
+                                <path d="M32 39V63C32 82.5 44.5 96.5 60 103C75.5 96.5 88 82.5 88 63V51" stroke="url(#eduLogoGradEmpty)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M72 48H47V78H66" stroke="url(#eduLogoGradEmpty)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M47 63H68" stroke="url(#eduLogoGradEmpty)" stroke-width="6.5" stroke-linecap="round" />
+                                <path d="M18 98L46 72L60 83L96 42" stroke="url(#eduLogoGradEmpty)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M80 40H99V59" fill="url(#eduLogoGradEmpty)" />
+                            </svg>
+                        </div>
+                        <div class="mb-2">
+                            <span class="text-xl font-extrabold text-blue-950 dark:text-white tracking-tight">Edu</span><span class="text-xl font-medium text-blue-900 dark:text-sky-400 tracking-tight">Analytics</span>
+                            <span class="block text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500 mt-0.5">Sistema de Análise de Boletins</span>
+                        </div>
+                        <h3 class="text-base font-bold text-slate-800 dark:text-slate-200 mt-4">Nenhum boletim importado ainda</h3>
+                        <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 mb-6">
+                            Arraste e solte o arquivo <strong>PDF da Ficha de Rendimento (ISEDUC/SEDUC-PI)</strong> ou planilha <strong>Excel / CSV</strong> na área de envio acima para identificar automaticamente os alunos em recuperação.
+                        </p>
+                        <div class="flex flex-wrap items-center justify-center gap-3">
+                            <button onclick="document.getElementById('file-upload').click()" class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
+                                <i data-lucide="upload" class="w-4 h-4"></i>
+                                <span>Selecionar Arquivo de Boletim</span>
+                            </button>
+                            <button onclick="openModal('modal-manual')" class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl transition-colors">
+                                <i data-lucide="user-plus" class="w-4 h-4"></i>
+                                <span>Lançar Nota Manualmente</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Container da Tabela (Visão Geral) -->
+                    <div id="view-all" class="hidden overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead id="table-all-head"></thead>
+                            <tbody id="table-all-body" class="divide-y divide-slate-100 dark:divide-slate-800 text-sm"></tbody>
+                        </table>
+                    </div>
+
+                    <!-- Container de Cards Agrupados por Aluno (Abas de Recuperação) -->
+                    <div id="view-recovery" class="hidden p-4 sm:p-6 bg-slate-50/40 dark:bg-slate-950/30">
+                        <div id="recovery-header-banner" class="mb-5 p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"></div>
+                        <div id="recovery-cards-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+
+        <!-- Rodapé -->
+        <footer class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 mt-auto py-4 transition-colors">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500 dark:text-slate-400 gap-2">
+                <p>EduAnalytics &copy; 2026 — Compatível com Ficha de Rendimento ISEDUC/SEDUC-PI (PDF) e Planilhas</p>
+                <p>Extração automática: <strong>1ªMTF, 2ªMTF, 3ªMTF, RPT, MA e Faltas</strong></p>
+            </div>
+        </footer>
+
+    </div>
+
+    <!-- Modal: Adicionar Registro Manualmente -->
+    <div id="modal-manual" class="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-800">
+            <div class="flex justify-between items-center pb-3 border-b border-slate-100 dark:border-slate-800">
+                <h3 class="text-lg font-bold text-slate-900 dark:text-white">Adicionar Nota ao Boletim</h3>
+                <button onclick="closeModal('modal-manual')" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="manual-form" onsubmit="handleManualSubmit(event)" class="mt-4 space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nome do Estudante *</label>
+                        <input type="text" id="m-aluno" required placeholder="Ex: ALESSANDRO ABSOLON DA SILVA"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Turma</label>
+                        <input type="text" id="m-turma" placeholder="1ª SERIE - I-B" value="1ª SERIE - INTEGRAL-I-B"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Disciplina *</label>
+                    <input type="text" id="m-disciplina" required placeholder="Ex: INTELIGÊNCIA ARTIFICIAL" list="subjects-datalist"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    <datalist id="subjects-datalist">
+                        <option value="INTELIGÊNCIA ARTIFICIAL">
+                        <option value="MATEMÁTICA">
+                        <option value="LÍNGUA PORTUGUESA">
+                        <option value="BANCO DE DADOS">
+                        <option value="PROGRAMAÇÃO WEB">
+                    </datalist>
+                </div>
+
+                <!-- Inputs Trimestrais -->
+                <div id="manual-trimestral-inputs" class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">1ª MTF (1º Trim)</label>
+                        <input type="number" id="m-t1" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">2ª MTF (2º Trim)</label>
+                        <input type="number" id="m-t2" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">3ª MTF (3º Trim)</label>
+                        <input type="number" id="m-t3" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- Inputs Bimestrais -->
+                <div id="manual-bimestral-inputs" class="hidden grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">1º Bim</label>
+                        <input type="number" id="m-b1" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">2º Bim</label>
+                        <input type="number" id="m-b2" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">3º Bim</label>
+                        <input type="number" id="m-b3" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">4º Bim</label>
+                        <input type="number" id="m-b4" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- Inputs Semestrais -->
+                <div id="manual-semestral-inputs" class="hidden grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">1º Semestre</label>
+                        <input type="number" id="m-s1" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">2º Semestre</label>
+                        <input type="number" id="m-s2" step="0.1" min="0" max="10" placeholder="0.0"
+                            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none">
+                    </div>
+                </div>
+
+                <div class="pt-3 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800">
+                    <button type="button" onclick="closeModal('modal-manual')" class="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors">
+                        Cancelar
+                    </button>
+                    <button type="submit" class="px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
+                        Salvar Nota
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Central de Exportação de Relatórios por Trimestre / Período -->
+    <div id="modal-export" class="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 dark:border-slate-800">
+            <div class="flex justify-between items-center pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div class="flex items-center gap-3">
+                    <!-- Emblema Oficial EduAnalytics -->
+                    <div class="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1.5 flex items-center justify-center shrink-0">
+                        <svg viewBox="0 0 120 120" class="w-full h-full" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <defs>
+                                <linearGradient id="eduLogoGradModal" x1="15" y1="105" x2="105" y2="15" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#1d4ed8" />
+                                    <stop offset="50%" stop-color="#0ea5e9" />
+                                    <stop offset="100%" stop-color="#10b981" />
+                                </linearGradient>
+                            </defs>
+                            <path d="M60 8L28 21L60 33L92 21L60 8Z" fill="url(#eduLogoGradModal)" />
+                            <path d="M40 27V36C40 36 49 42 60 42C71 42 80 36 80 36V27L60 35L40 27Z" fill="url(#eduLogoGradModal)" />
+                            <path d="M88 22.5V35" stroke="url(#eduLogoGradModal)" stroke-width="3" stroke-linecap="round" />
+                            <circle cx="88" cy="36.5" r="2.5" fill="url(#eduLogoGradModal)" />
+                            <path d="M32 39V63C32 82.5 44.5 96.5 60 103C75.5 96.5 88 82.5 88 63V51" stroke="url(#eduLogoGradModal)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                            <path d="M72 48H47V78H66" stroke="url(#eduLogoGradModal)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                            <path d="M47 63H68" stroke="url(#eduLogoGradModal)" stroke-width="6.5" stroke-linecap="round" />
+                            <path d="M18 98L46 72L60 83L96 42" stroke="url(#eduLogoGradModal)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                            <path d="M80 40H99V59" fill="url(#eduLogoGradModal)" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-bold text-slate-900 dark:text-white">Exportar Relatório Oficial</h3>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">Emitido com logotipo oficial EduAnalytics</p>
+                    </div>
+                </div>
+                <button onclick="closeModal('modal-export')" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="mt-4 space-y-5">
+                <!-- Escolha do Período -->
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">1. Selecione o Período / Trimestre</label>
+                    <div id="export-period-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <!-- Opções inseridas dinamicamente -->
+                    </div>
+                </div>
+
+                <!-- Escolha do Público -->
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">2. Público do Relatório</label>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                            <input type="radio" name="export-scope" value="recovery" checked class="text-brand-600 focus:ring-brand-500">
+                            <div>
+                                <span class="block text-xs font-bold text-slate-800 dark:text-slate-100">Apenas Recuperação</span>
+                                <span class="block text-[11px] text-slate-500 dark:text-slate-400">Alunos abaixo da média</span>
+                            </div>
+                        </label>
+                        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                            <input type="radio" name="export-scope" value="all" class="text-brand-600 focus:ring-brand-500">
+                            <div>
+                                <span class="block text-xs font-bold text-slate-800 dark:text-slate-100">Turma Completa</span>
+                                <span class="block text-[11px] text-slate-500 dark:text-slate-400">Aprovados e recuperação</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Resumo da Seleção -->
+                <div class="p-3 rounded-xl bg-brand-50/70 dark:bg-brand-950/50 border border-brand-200/80 dark:border-brand-800/60 flex items-center justify-between text-xs">
+                    <span class="text-brand-900 dark:text-brand-200 font-medium">Registros incluídos neste relatório:</span>
+                    <span id="export-preview-count" class="px-2.5 py-0.5 rounded-full bg-brand-600 text-white font-bold">0 registros</span>
+                </div>
+
+                <!-- Botões de Ação (Pré-visualizar, CSV e PDF) -->
+                <div class="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button type="button" onclick="executeModalExport('preview')" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors">
+                        <i data-lucide="eye" class="w-4 h-4"></i>
+                        <span>Pré-visualizar</span>
+                    </button>
+                    <button type="button" onclick="executeModalExport('csv')" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/70 rounded-xl transition-colors">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                        <span>Planilha (.CSV)</span>
+                    </button>
+                    <button type="button" onclick="executeModalExport('pdf')" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>Imprimir / PDF</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Pré-visualização do Relatório Oficial Emitido -->
+    <div id="modal-report-preview" class="fixed inset-0 bg-slate-900/70 dark:bg-slate-950/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div class="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <i data-lucide="file-check-2" class="w-5 h-5 text-brand-600 dark:text-brand-400"></i>
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900 dark:text-white">Pré-visualização do Relatório Oficial (A4)</h3>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">Documento formatado pronto para impressão ou salvamento em PDF</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="triggerCleanPrint()" class="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>Imprimir / Salvar PDF</span>
+                    </button>
+                    <button onclick="closeModal('modal-report-preview')" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="p-4 sm:p-6 overflow-y-auto bg-slate-200/70 dark:bg-slate-950/60 flex-grow">
+                <div id="report-preview-sheet" class="bg-white text-slate-900 max-w-[210mm] mx-auto shadow-lg rounded-sm border border-slate-300">
+                    <!-- Espelho exato do relatório oficial -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // ESTADO GLOBAL DA APLICAÇÃO
+        // ==========================================
+        let rawRecords = [];
+        let processedRecords = [];
+        let currentTab = 'all';
+        let selectedExportPeriod = 'p1';
+        let uploadedFilesCount = 0;
+
+        // ==========================================
+        // SEGURANÇA / ESCAPE HTML CONTRA XSS
+        // ==========================================
+        function escapeHTML(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // ==========================================
+        // GERENCIAMENTO DE TEMA (MODO CLARO / ESCURO)
+        // ==========================================
+        function toggleDarkMode() {
+            const htmlEl = document.documentElement;
+            const isDark = htmlEl.classList.toggle('dark');
+            try {
+                localStorage.setItem('eduanalytics-theme', isDark ? 'dark' : 'light');
+            } catch (e) {}
+            lucide.createIcons();
+            showToast(isDark ? 'Modo escuro ativado.' : 'Modo claro ativado.', 'info');
+        }
+
+        // ==========================================
+        // INICIALIZAÇÃO LIMPA (SEM DADOS FICTÍCIOS)
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            toggleRegimeUI();
+            updateMetadataBox();
+            updateFilterDropdowns();
+            recalculateAll();
+        });
+
+        // ==========================================
+        // DRAG AND DROP UPLOAD
+        // ==========================================
+        function handleDragOver(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const dz = document.getElementById('drop-zone');
+            dz.classList.add('border-brand-600', 'bg-brand-100/60', 'dark:bg-brand-950/50', 'scale-[1.01]');
+        }
+
+        function handleDragLeave(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const dz = document.getElementById('drop-zone');
+            dz.classList.remove('border-brand-600', 'bg-brand-100/60', 'dark:bg-brand-950/50', 'scale-[1.01]');
+        }
+
+        function handleDrop(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const dz = document.getElementById('drop-zone');
+            dz.classList.remove('border-brand-600', 'bg-brand-100/60', 'dark:bg-brand-950/50', 'scale-[1.01]');
+            
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) {
+                processMultipleFiles(files);
+            }
+        }
+
+        // ==========================================
+        // SISTEMA DE NOTIFICAÇÕES (TOAST)
+        // ==========================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-600 text-white',
+                info: 'bg-slate-800 dark:bg-slate-700 text-white'
+            };
+
+            const icons = {
+                success: 'check-circle',
+                error: 'alert-circle',
+                warning: 'alert-triangle',
+                info: 'info'
+            };
+
+            toast.className = `${colors[type]} px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-sm font-medium transform transition-all duration-300 translate-y-2 opacity-0 pointer-events-auto max-w-sm border border-white/10`;
+            toast.innerHTML = `<i data-lucide="${icons[type]}" class="w-4 h-4 shrink-0"></i><span>${escapeHTML(message)}</span>`;
+            
+            container.appendChild(toast);
+            lucide.createIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        // ==========================================
+        // GERENCIAMENTO DE MODAIS E REGIME UI
+        // ==========================================
+        function openModal(id) {
+            document.getElementById(id).classList.remove('hidden');
+            toggleRegimeUI();
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function toggleRegimeUI() {
+            const regime = document.getElementById('school-regime').value;
+            const mTrim = document.getElementById('manual-trimestral-inputs');
+            const mBim = document.getElementById('manual-bimestral-inputs');
+            const mSem = document.getElementById('manual-semestral-inputs');
+
+            const cardP3 = document.getElementById('card-stat-p3');
+            const tabP3 = document.getElementById('tab-btn-p3');
+
+            if (regime === 'trimestral') {
+                document.getElementById('card-label-p1').textContent = 'Rec. 1º Trimestre';
+                document.getElementById('card-label-p2').textContent = 'Rec. 2º Trimestre';
+                document.getElementById('tab-label-p1').textContent = 'Rec. 1º Trimestre';
+                document.getElementById('tab-label-p2').textContent = 'Rec. 2º Trimestre';
+                cardP3.classList.remove('hidden');
+                tabP3.classList.remove('hidden');
+
+                mTrim.classList.remove('hidden'); mTrim.classList.add('grid');
+                mBim.classList.add('hidden'); mBim.classList.remove('grid');
+                mSem.classList.add('hidden'); mSem.classList.remove('grid');
+            } else {
+                document.getElementById('card-label-p1').textContent = 'Rec. 1º Semestre';
+                document.getElementById('card-label-p2').textContent = 'Rec. 2º Semestre';
+                document.getElementById('tab-label-p1').textContent = 'Rec. 1º Semestre';
+                document.getElementById('tab-label-p2').textContent = 'Rec. 2º Semestre';
+                cardP3.classList.add('hidden');
+                tabP3.classList.add('hidden');
+                if (currentTab === 'p3') switchTab('all');
+
+                mTrim.classList.add('hidden'); mTrim.classList.remove('grid');
+                if (regime === 'bimestral') {
+                    mBim.classList.remove('hidden'); mBim.classList.add('grid');
+                    mSem.classList.add('hidden'); mSem.classList.remove('grid');
+                } else {
+                    mBim.classList.add('hidden'); mBim.classList.remove('grid');
+                    mSem.classList.remove('hidden'); mSem.classList.add('grid');
+                }
+            }
+        }
+
+        function switchTab(tab) {
+            currentTab = tab;
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('active', 'border-brand-600', 'dark:border-brand-400', 'text-brand-600', 'dark:text-brand-400', 'bg-white', 'dark:bg-slate-900', 'font-semibold');
+                btn.classList.add('border-transparent', 'text-slate-600', 'dark:text-slate-400', 'font-medium');
+            });
+
+            const activeBtn = document.getElementById(`tab-btn-${tab}`);
+            if (activeBtn) {
+                activeBtn.classList.add('active', 'border-brand-600', 'dark:border-brand-400', 'text-brand-600', 'dark:text-brand-400', 'bg-white', 'dark:bg-slate-900', 'font-semibold');
+                activeBtn.classList.remove('border-transparent', 'text-slate-600', 'dark:text-slate-400', 'font-medium');
+            }
+
+            renderDashboard();
+        }
+
+        function clearData() {
+            rawRecords = [];
+            processedRecords = [];
+            uploadedFilesCount = 0;
+            updateMetadataBox();
+            updateFilterDropdowns();
+            recalculateAll();
+            showToast('Todos os boletins foram removidos.', 'info');
+        }
+
+        // ==========================================
+        // ADIÇÃO MANUAL DE NOTAS
+        // ==========================================
+        function handleManualSubmit(e) {
+            e.preventDefault();
+            const regime = document.getElementById('school-regime').value;
+            const aluno = document.getElementById('m-aluno').value.trim().toUpperCase();
+            const turma = document.getElementById('m-turma').value.trim() || 'Turma Única';
+            const disciplina = document.getElementById('m-disciplina').value.trim().toUpperCase();
+
+            let t1 = 0, t2 = 0, t3 = 0, ma = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, s1 = 0, s2 = 0;
+
+            if (regime === 'trimestral') {
+                t1 = parseFloat(document.getElementById('m-t1').value) || 0;
+                t2 = parseFloat(document.getElementById('m-t2').value) || 0;
+                t3 = parseFloat(document.getElementById('m-t3').value) || 0;
+                ma = Number(((t1 + t2 + t3) / 3).toFixed(1));
+                s1 = t1; s2 = t2;
+            } else if (regime === 'bimestral') {
+                b1 = parseFloat(document.getElementById('m-b1').value) || 0;
+                b2 = parseFloat(document.getElementById('m-b2').value) || 0;
+                b3 = parseFloat(document.getElementById('m-b3').value) || 0;
+                b4 = parseFloat(document.getElementById('m-b4').value) || 0;
+                s1 = (b1 + b2) / 2;
+                s2 = (b3 + b4) / 2;
+                ma = (s1 + s2) / 2;
+            } else {
+                s1 = parseFloat(document.getElementById('m-s1').value) || 0;
+                s2 = parseFloat(document.getElementById('m-s2').value) || 0;
+                ma = (s1 + s2) / 2;
+            }
+
+            rawRecords.push({
+                id: Date.now() + Math.random(),
+                num: rawRecords.length + 1,
+                aluno,
+                turma,
+                escola: 'Registro Manual',
+                anoLetivo: new Date().getFullYear().toString(),
+                disciplina,
+                t1, t2, t3, ma, tgf: 0, rf: 'CUR',
+                b1, b2, b3, b4, s1, s2
+            });
+
+            document.getElementById('manual-form').reset();
+            closeModal('modal-manual');
+            updateMetadataBox();
+            updateFilterDropdowns();
+            recalculateAll();
+            showToast(`Nota de ${disciplina} adicionada para ${aluno}!`, 'success');
+        }
+
+        // ==========================================
+        // UPLOAD E PARSER ROBUSTO DE PDF (ISEDUC/SEDUC-PI) + CSV + EXCEL
+        // ==========================================
+        function handleFileUpload(event) {
+            const files = event.target.files;
+            if (!files || files.length === 0) return;
+            processMultipleFiles(files);
+            event.target.value = '';
+        }
+
+        async function processMultipleFiles(fileList) {
+            const appendMode = document.getElementById('append-mode').checked;
+            if (!appendMode) {
+                rawRecords = [];
+                uploadedFilesCount = 0;
+            }
+
+            let totalAdded = 0;
+
+            for (let i = 0; i < fileList.length; i++) {
+                const file = fileList[i];
+                const fileName = file.name.toLowerCase();
+
+                try {
+                    if (fileName.endsWith('.pdf')) {
+                        showToast(`Analisando PDF "${file.name}"...`, 'info');
+                        const pdfRecords = await parseIeducPDF(file);
+                        if (pdfRecords.length > 0) {
+                            rawRecords = rawRecords.concat(pdfRecords);
+                            totalAdded += pdfRecords.length;
+                            uploadedFilesCount++;
+                            document.getElementById('school-regime').value = 'trimestral';
+                            toggleRegimeUI();
+                        } else {
+                            showToast(`Não foi possível identificar registros de alunos em "${file.name}".`, 'warning');
+                        }
+                    } else if (fileName.endsWith('.csv')) {
+                        const csvRecords = await parseCSVFile(file);
+                        if (csvRecords.length > 0) {
+                            rawRecords = rawRecords.concat(csvRecords);
+                            totalAdded += csvRecords.length;
+                            uploadedFilesCount++;
+                        } else {
+                            showToast(`Nenhum registro válido encontrado em "${file.name}".`, 'warning');
+                        }
+                    } else if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
+                        const excelRecords = await parseExcelFile(file);
+                        if (excelRecords.length > 0) {
+                            rawRecords = rawRecords.concat(excelRecords);
+                            totalAdded += excelRecords.length;
+                            uploadedFilesCount++;
+                        } else {
+                            showToast(`Nenhum registro válido encontrado em "${file.name}".`, 'warning');
+                        }
+                    } else {
+                        showToast(`Arquivo "${file.name}" ignorado (envie PDF, XLSX, XLS ou CSV).`, 'warning');
+                    }
+                } catch (err) {
+                    console.error('Erro ao ler boletim:', err);
+                    showToast(`Erro ao processar "${file.name}": ${err.message}`, 'error');
+                }
+            }
+
+            if (totalAdded > 0) {
+                updateMetadataBox();
+                updateFilterDropdowns();
+                recalculateAll();
+                showToast(`${totalAdded} registros de notas importados com sucesso!`, 'success');
+            }
+        }
+
+        // Parser Aprimorado para Ficha de Rendimento PDF (ISEDUC / SEDUC-PI)
+        async function parseIeducPDF(file) {
+            if (!window.pdfjsLib) {
+                throw new Error('Biblioteca PDF.js não carregada. Verifique sua conexão.');
+            }
+
+            const arrayBuffer = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            
+            let allRows = [];
+            let escola = 'Unidade Escolar (ISEDUC)';
+            let turma = 'Turma não identificada';
+            let disciplina = file.name.replace(/\.pdf$/i, '').toUpperCase();
+            let anoLetivo = '';
+            let professor = '';
+
+            for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                const page = await pdf.getPage(pageNum);
+                const textContent = await page.getTextContent();
+                
+                // Agrupa fragmentos de texto pela coordenada vertical Y (tolerância de 3.8px)
+                const rowsMap = [];
+                textContent.items.forEach(item => {
+                    const str = (item.str || '').trim();
+                    if (!str) return;
+                    const y = item.transform[5];
+                    const x = item.transform[4];
+
+                    let row = rowsMap.find(r => Math.abs(r.y - y) < 3.8);
+                    if (!row) {
+                        row = { y, pageNum, items: [] };
+                        rowsMap.push(row);
+                    }
+                    row.items.push({ x, str });
+                });
+
+                // Ordena linhas do topo para a base e colunas da esquerda para a direita
+                rowsMap.sort((a, b) => b.y - a.y);
+                rowsMap.forEach(r => {
+                    r.items.sort((a, b) => a.x - b.x);
+                    const lineStr = r.items.map(i => i.str).join(' ');
+                    allRows.push({ lineStr, items: r.items, pageNum });
+                });
+            }
+
+            // Extrai metadados do cabeçalho do documento
+            for (let i = 0; i < Math.min(allRows.length, 45); i++) {
+                const line = allRows[i].lineStr;
+                const nextLine = allRows[i + 1]?.lineStr || '';
+
+                if (line.includes('GRE/ESCOLA:')) {
+                    const extracted = (line.split('GRE/ESCOLA:')[1] || nextLine).trim();
+                    if (extracted && !extracted.startsWith('PROFESSOR')) {
+                        escola = extracted;
+                    } else if (nextLine && !nextLine.includes('PROFESSOR')) {
+                        escola = nextLine.trim();
+                    }
+                }
+                if (line.includes('PROFESSOR')) {
+                    const profMatch = line.match(/PROFESSOR\s*\(A\)\s*:\s*(.+?)(?:ANO\/SÉRIE|ANO LETIVO|$)/i);
+                    if (profMatch && profMatch[1]) professor = profMatch[1].trim();
+                }
+                if (line.includes('ANO LETIVO:')) {
+                    const anoMatch = line.match(/ANO LETIVO:\s*(\d{4})/i);
+                    if (anoMatch) anoLetivo = anoMatch[1];
+                }
+                if (line.includes('DISCIPLINA/ÁREA:')) {
+                    const after = line.split('DISCIPLINA/ÁREA:')[1]?.trim();
+                    if (after && !after.startsWith('TURMA') && !after.startsWith('PROFESSOR')) {
+                        disciplina = after.split(/TURMA:|ANO\/SÉRIE:/i)[0].trim();
+                    } else if (nextLine && !nextLine.includes('TURMA:')) {
+                        disciplina = nextLine.split(/TURMA:|ANO\/SÉRIE:/i)[0].trim();
+                    }
+                }
+                if (line.includes('TURMA:')) {
+                    const after = line.split('TURMA:')[1]?.trim();
+                    if (after && !after.startsWith('TURNO')) {
+                        turma = after.split('TURNO:')[0].trim();
+                    } else if (nextLine && !nextLine.includes('TURNO:')) {
+                        turma = nextLine.split('TURNO:')[0].trim();
+                    }
+                }
+            }
+
+            const extractedStudents = [];
+            const seenStudentNumbers = new Set();
+            const statusRegex = /\b(CUR|AP|RE|DE|FA|AB|TR|CA|TT|TO|PP|N\/D)\b/;
+
+            allRows.forEach(({ lineStr, items }) => {
+                // Ignora cabeçalhos de tabela e legendas
+                if (/ESTUDANTE|AVALIAÇÕES|NOTA MENSAL|RESULTADO FINAL|MÉDIA TRIMESTRAL|Assinatura/i.test(lineStr)) return;
+
+                // Encontra o item correspondente ao Nome do Estudante (pelo menos 2 palavras em maiúsculas, >= 5 caracteres)
+                let nameItemIndex = -1;
+                let studentName = '';
+
+                for (let idx = 0; idx < items.length; idx++) {
+                    const txt = items[idx].str.trim();
+                    // Verifica se é nome completo em maiúsculas (suporta acentos e caracteres gregos ocasionais em PDFs como ΑΝΑ)
+                    if (/^[A-ZÀ-ÚΑ-Ω]{2,}(?:\s+[A-ZÀ-ÚΑ-Ω'.-]{1,})+$/.test(txt) && txt.length >= 6) {
+                        if (!/GERÊNCIA|REGIONAL|BENEDITO|PORTELA|SECRETARIA|ESTADO|INTEGRAL|INTELIGÊNCIA|ARTIFICIAL|ENSINO|MEDIO|TECNICO/i.test(txt)) {
+                            nameItemIndex = idx;
+                            studentName = txt;
+                            break;
+                        }
+                    }
+                }
+
+                // Fallback via regex na linha inteira se o nome estiver dividido em múltiplos items
+                let studentNum = null;
+                let gradesTokens = [];
+
+                if (nameItemIndex !== -1) {
+                    // Busca o número de chamada (1 a 99) imediatamente à esquerda do nome
+                    for (let back = nameItemIndex - 1; back >= 0; back--) {
+                        const prevTok = items[back].str.trim();
+                        if (/^\d{1,2}$/.test(prevTok)) {
+                            studentNum = parseInt(prevTok, 10);
+                            break;
+                        }
+                    }
+                    // Todos os tokens à direita do nome representam as notas e situação
+                    gradesTokens = items.slice(nameItemIndex + 1).map(it => it.str.trim());
+                } else {
+                    const lineMatch = lineStr.match(/(?:^|\s)(\d{1,2})\s+([A-ZÀ-ÚΑ-Ω]{2,}(?:\s+[A-ZÀ-ÚΑ-Ω]{1,})+)\s+(.*)$/);
+                    if (lineMatch) {
+                        const candName = lineMatch[2].trim();
+                        if (!/GERÊNCIA|REGIONAL|SECRETARIA|ESTADO|INTEGRAL|ENSINO|MEDIO/i.test(candName)) {
+                            studentNum = parseInt(lineMatch[1], 10);
+                            studentName = candName;
+                            gradesTokens = lineMatch[3].trim().split(/\s+/);
+                        }
+                    }
+                }
+
+                if (!studentName || gradesTokens.length < 3) return;
+
+                const joinedGrades = gradesTokens.join(' ');
+                const numberMatches = joinedGrades.match(/\d+\.\d+|\d+/g) || [];
+                const floats = numberMatches.filter(t => t.includes('.')).map(parseFloat);
+                const ints = numberMatches.filter(t => !t.includes('.')).map(t => parseInt(t, 10));
+                const rfMatch = joinedGrades.match(statusRegex);
+                const rf = rfMatch ? rfMatch[1] : 'CUR';
+
+                // No layout ISEDUC/SEDUC-PI, o bloco RESULTADO ANUAL traz [1ªMTF, 2ªMTF, 3ªMTF, MA, (PF), MAF]
+                // seguido por TGF (inteiro de faltas) e RF (CUR/AP/RE)
+                let t1 = 0, t2 = 0, t3 = 0, ma = 0;
+
+                if (floats.length >= 5) {
+                    const last = floats[floats.length - 1];
+                    const secondLast = floats[floats.length - 2];
+
+                    if (Math.abs(last - secondLast) < 0.05) {
+                        // Sem Prova Final (MA == MAF): últimos 5 decimais são [1ªMTF, 2ªMTF, 3ªMTF, MA, MAF]
+                        t1 = floats[floats.length - 5];
+                        t2 = floats[floats.length - 4];
+                        t3 = floats[floats.length - 3];
+                        ma = floats[floats.length - 2];
+                    } else if (floats.length >= 6) {
+                        // Com Prova Final (PF): últimos 6 decimais são [1ªMTF, 2ªMTF, 3ªMTF, MA, PF, MAF]
+                        t1 = floats[floats.length - 6];
+                        t2 = floats[floats.length - 5];
+                        t3 = floats[floats.length - 4];
+                        ma = floats[floats.length - 1];
+                    } else {
+                        t1 = floats[floats.length - 4];
+                        t2 = floats[floats.length - 3];
+                        t3 = floats[floats.length - 2];
+                        ma = floats[floats.length - 1];
+                    }
+                } else if (floats.length >= 3) {
+                    t1 = floats[0];
+                    t2 = floats[1];
+                    t3 = floats[2];
+                    ma = floats[3] !== undefined ? floats[3] : Number(((t1 + t2 + t3) / 3).toFixed(1));
+                } else {
+                    return;
+                }
+
+                // Garante notas válidas entre 0 e 10
+                t1 = Math.min(10, Math.max(0, t1));
+                t2 = Math.min(10, Math.max(0, t2));
+                t3 = Math.min(10, Math.max(0, t3));
+                ma = Math.min(10, Math.max(0, ma));
+
+                const tgf = ints.length > 0 ? ints[ints.length - 1] : 0;
+                const finalNum = studentNum || (extractedStudents.length + 1);
+
+                // Evita duplicação caso o PDF repita cabeçalho/rodapé com número de aluno
+                const uniqueKey = `${finalNum}-${studentName}`;
+                if (seenStudentNumbers.has(uniqueKey)) return;
+                seenStudentNumbers.add(uniqueKey);
+
+                extractedStudents.push({
+                    id: Date.now() + Math.random(),
+                    num: finalNum,
+                    aluno: studentName,
+                    turma,
+                    escola,
+                    anoLetivo,
+                    professor,
+                    disciplina,
+                    t1, t2, t3, ma, tgf, rf,
+                    b1: t1, b2: t2, b3: t3, b4: ma,
+                    s1: t1, s2: t2
+                });
+            });
+
+            return extractedStudents;
+        }
+
+        function parseCSVFile(file) {
+            return new Promise((resolve, reject) => {
+                Papa.parse(file, {
+                    header: true,
+                    skipEmptyLines: true,
+                    complete: (results) => resolve(mapSpreadsheetRows(results.data)),
+                    error: (err) => reject(err)
+                });
+            });
+        }
+
+        function parseExcelFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array' });
+                        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                        const jsonRows = XLSX.utils.sheet_to_json(firstSheet);
+                        resolve(mapSpreadsheetRows(jsonRows));
+                    } catch (err) {
+                        reject(err);
+                    }
+                };
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        function normalizeKey(obj, possibleKeys) {
+            const keys = Object.keys(obj);
+            for (let pk of possibleKeys) {
+                const found = keys.find(k => k.trim().toLowerCase() === pk.toLowerCase());
+                if (found !== undefined && obj[found] !== undefined && obj[found] !== '') {
+                    return obj[found];
+                }
+            }
+            return null;
+        }
+
+        function parseGrade(val) {
+            if (val === null || val === undefined || val === '') return null;
+            if (typeof val === 'number') return val;
+            const cleaned = String(val).replace(',', '.').trim();
+            const num = parseFloat(cleaned);
+            return isNaN(num) ? null : num;
+        }
+
+        function mapSpreadsheetRows(rows) {
+            const mapped = [];
+            rows.forEach((row, index) => {
+                const aluno = normalizeKey(row, ['aluno', 'estudante', 'nome', 'nome do aluno']);
+                const disciplina = normalizeKey(row, ['disciplina', 'materia', 'matéria', 'componente']);
+                const turma = normalizeKey(row, ['turma', 'serie', 'série', 'classe']) || 'Turma Única';
+
+                if (!aluno || !disciplina) return;
+
+                const t1 = parseGrade(normalizeKey(row, ['t1', '1trim', '1º trim', '1amtf', '1ªmtf']));
+                const t2 = parseGrade(normalizeKey(row, ['t2', '2trim', '2º trim', '2amtf', '2ªmtf']));
+                const t3 = parseGrade(normalizeKey(row, ['t3', '3trim', '3º trim', '3amtf', '3ªmtf']));
+
+                const b1 = parseGrade(normalizeKey(row, ['b1', '1bim', '1º bim', 'nota1', 'n1']));
+                const b2 = parseGrade(normalizeKey(row, ['b2', '2bim', '2º bim', 'nota2', 'n2']));
+                const b3 = parseGrade(normalizeKey(row, ['b3', '3bim', '3º bim', 'nota3', 'n3']));
+                const b4 = parseGrade(normalizeKey(row, ['b4', '4bim', '4º bim', 'nota4', 'n4']));
+
+                const s1Raw = parseGrade(normalizeKey(row, ['s1', '1sem', '1º sem']));
+                const s2Raw = parseGrade(normalizeKey(row, ['s2', '2sem', '2º sem']));
+
+                let fT1 = 0, fT2 = 0, fT3 = 0, fB1 = 0, fB2 = 0, fB3 = 0, fB4 = 0, fS1 = 0, fS2 = 0, ma = 0;
+
+                if (t1 !== null || t2 !== null || t3 !== null) {
+                    document.getElementById('school-regime').value = 'trimestral';
+                    fT1 = t1 ?? 0; fT2 = t2 ?? 0; fT3 = t3 ?? 0;
+                    ma = Number(((fT1 + fT2 + fT3) / 3).toFixed(1));
+                } else if (b1 !== null || b2 !== null || b3 !== null || b4 !== null) {
+                    document.getElementById('school-regime').value = 'bimestral';
+                    fB1 = b1 ?? 0; fB2 = b2 ?? 0; fB3 = b3 ?? 0; fB4 = b4 ?? 0;
+                    fS1 = (fB1 + fB2) / 2;
+                    fS2 = (fB3 + fB4) / 2;
+                    ma = (fS1 + fS2) / 2;
+                } else if (s1Raw !== null || s2Raw !== null) {
+                    document.getElementById('school-regime').value = 'semestral';
+                    fS1 = s1Raw ?? 0; fS2 = s2Raw ?? 0;
+                    ma = (fS1 + fS2) / 2;
+                }
+
+                toggleRegimeUI();
+
+                mapped.push({
+                    id: Date.now() + index + Math.random(),
+                    num: index + 1,
+                    aluno: String(aluno).trim().toUpperCase(),
+                    turma: String(turma).trim(),
+                    escola: 'Importação Planilha',
+                    anoLetivo: new Date().getFullYear().toString(),
+                    disciplina: String(disciplina).trim().toUpperCase(),
+                    t1: fT1, t2: fT2, t3: fT3, ma, tgf: 0, rf: 'CUR',
+                    b1: fB1, b2: fB2, b3: fB3, b4: fB4, s1: fS1, s2: fS2
+                });
+            });
+            return mapped;
+        }
+
+        function updateMetadataBox() {
+            const badge = document.getElementById('loaded-files-badge');
+            const metaSchool = document.getElementById('meta-school');
+            const metaClass = document.getElementById('meta-class');
+            const metaSubjects = document.getElementById('meta-subjects');
+
+            if (rawRecords.length === 0) {
+                badge.textContent = '0 disciplinas';
+                metaSchool.textContent = 'Nenhum boletim ativo';
+                metaClass.textContent = 'Turma: —';
+                metaSubjects.textContent = 'Disciplinas: —';
+                return;
+            }
+
+            const schools = [...new Set(rawRecords.map(r => r.escola).filter(Boolean))];
+            const classes = [...new Set(rawRecords.map(r => r.turma).filter(Boolean))];
+            const subjects = [...new Set(rawRecords.map(r => r.disciplina).filter(Boolean))];
+            const years = [...new Set(rawRecords.map(r => r.anoLetivo).filter(Boolean))];
+
+            badge.textContent = `${subjects.length} ${subjects.length === 1 ? 'disciplina' : 'disciplinas'}`;
+            metaSchool.textContent = `${schools[0] || 'Boletim Escolar'}${years.length ? ` (${years.join('/')})` : ''}`;
+            metaClass.textContent = `Turma: ${classes.join(', ')}`;
+            metaSubjects.textContent = `Disciplinas: ${subjects.join(', ')}`;
+        }
+
+        // ==========================================
+        // CÁLCULO DE MÉDIAS E CLASSIFICAÇÃO
+        // ==========================================
+        function recalculateAll() {
+            const passingGrade = parseFloat(document.getElementById('passing-grade').value) || 6.0;
+            const regime = document.getElementById('school-regime').value;
+
+            processedRecords = rawRecords.map(rec => {
+                let p1 = 0, p2 = 0, p3 = null, medAnual = 0;
+
+                if (regime === 'trimestral') {
+                    p1 = rec.t1;
+                    p2 = rec.t2;
+                    p3 = rec.t3;
+                    medAnual = (rec.ma !== undefined && rec.ma !== null) ? rec.ma : ((p1 + p2 + p3) / 3);
+                } else if (regime === 'bimestral') {
+                    p1 = (rec.b1 + rec.b2) / 2;
+                    p2 = (rec.b3 + rec.b4) / 2;
+                    medAnual = (p1 + p2) / 2;
+                } else {
+                    p1 = rec.s1;
+                    p2 = rec.s2;
+                    medAnual = (p1 + p2) / 2;
+                }
+
+                const p1Round = Math.round(p1 * 10) / 10;
+                const p2Round = Math.round(p2 * 10) / 10;
+                const p3Round = p3 !== null ? Math.round(p3 * 10) / 10 : null;
+                const maRound = Math.round(medAnual * 10) / 10;
+
+                return {
+                    ...rec,
+                    p1: p1Round,
+                    p2: p2Round,
+                    p3: p3Round,
+                    medAnual: maRound,
+                    recP1: p1Round < passingGrade,
+                    recP2: p2Round < passingGrade,
+                    recP3: p3Round !== null ? (p3Round < passingGrade) : false,
+                    recAnual: maRound < passingGrade
+                };
+            });
+
+            updateStats();
+            renderDashboard();
+        }
+
+        function updateStats() {
+            const uniqueStudents = new Set(processedRecords.map(r => r.aluno));
+            const studentsRecP1 = new Set(processedRecords.filter(r => r.recP1).map(r => r.aluno));
+            const studentsRecP2 = new Set(processedRecords.filter(r => r.recP2).map(r => r.aluno));
+            const studentsRecP3 = new Set(processedRecords.filter(r => r.recP3).map(r => r.aluno));
+            const studentsRecAnual = new Set(processedRecords.filter(r => r.recAnual).map(r => r.aluno));
+
+            document.getElementById('stat-total-students').textContent = uniqueStudents.size;
+            document.getElementById('stat-total-records').textContent = `${processedRecords.length} registros`;
+
+            document.getElementById('stat-rec-p1').textContent = studentsRecP1.size;
+            document.getElementById('stat-rec-p2').textContent = studentsRecP2.size;
+            document.getElementById('stat-rec-p3').textContent = studentsRecP3.size;
+            document.getElementById('stat-rec-anual').textContent = studentsRecAnual.size;
+
+            document.getElementById('badge-tab-p1').textContent = studentsRecP1.size;
+            document.getElementById('badge-tab-p2').textContent = studentsRecP2.size;
+            document.getElementById('badge-tab-p3').textContent = studentsRecP3.size;
+            document.getElementById('badge-tab-anual').textContent = studentsRecAnual.size;
+        }
+
+        function updateFilterDropdowns() {
+            const subjectSelect = document.getElementById('filter-subject');
+            const classSelect = document.getElementById('filter-class');
+
+            const currentSub = subjectSelect.value;
+            const currentClass = classSelect.value;
+
+            const subjects = [...new Set(rawRecords.map(r => r.disciplina))].sort();
+            const classes = [...new Set(rawRecords.map(r => r.turma))].sort();
+
+            subjectSelect.innerHTML = '<option value="">Todas as Disciplinas</option>' + 
+                subjects.map(s => `<option value="${escapeHTML(s)}">${escapeHTML(s)}</option>`).join('');
+            
+            classSelect.innerHTML = '<option value="">Todas as Turmas</option>' + 
+                classes.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join('');
+
+            if (subjects.includes(currentSub)) subjectSelect.value = currentSub;
+            if (classes.includes(currentClass)) classSelect.value = currentClass;
+        }
+
+        // ==========================================
+        // RENDERIZAÇÃO DO DASHBOARD E TABELAS
+        // ==========================================
+        function getFilteredRecords() {
+            const search = document.getElementById('search-input').value.toLowerCase().trim();
+            const subjectFilter = document.getElementById('filter-subject').value;
+            const classFilter = document.getElementById('filter-class').value;
+
+            return processedRecords.filter(r => {
+                const matchSearch = r.aluno.toLowerCase().includes(search) || r.turma.toLowerCase().includes(search);
+                const matchSub = !subjectFilter || r.disciplina === subjectFilter;
+                const matchClass = !classFilter || r.turma === classFilter;
+                return matchSearch && matchSub && matchClass;
+            });
+        }
+
+        function formatGradeBadge(grade, passingGrade, highlightBg = false) {
+            const isBelow = grade < passingGrade;
+            const colorClass = isBelow 
+                ? 'text-rose-700 dark:text-rose-300 bg-rose-100/90 dark:bg-rose-950/80 border-rose-200 dark:border-rose-800/70 font-bold' 
+                : (highlightBg 
+                    ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/70 border-emerald-200 dark:border-emerald-800/60 font-semibold' 
+                    : 'text-slate-700 dark:text-slate-300 font-medium');
+            
+            return `<span class="inline-block px-2 py-0.5 rounded-lg border border-transparent ${colorClass}">${grade.toFixed(1)}</span>`;
+        }
+
+        function renderDashboard() {
+            const emptyState = document.getElementById('empty-state');
+            const viewAll = document.getElementById('view-all');
+            const viewRecovery = document.getElementById('view-recovery');
+
+            if (processedRecords.length === 0) {
+                emptyState.classList.remove('hidden');
+                viewAll.classList.add('hidden');
+                viewRecovery.classList.add('hidden');
+                lucide.createIcons();
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            const filtered = getFilteredRecords();
+            const passingGrade = parseFloat(document.getElementById('passing-grade').value) || 6.0;
+            const regime = document.getElementById('school-regime').value;
+
+            if (currentTab === 'all') {
+                viewAll.classList.remove('hidden');
+                viewRecovery.classList.add('hidden');
+                renderAllTable(filtered, passingGrade, regime);
+            } else {
+                viewAll.classList.add('hidden');
+                viewRecovery.classList.remove('hidden');
+                renderRecoveryCards(filtered, passingGrade, currentTab, regime);
+            }
+
+            lucide.createIcons();
+        }
+
+        function renderAllTable(records, passingGrade, regime) {
+            const thead = document.getElementById('table-all-head');
+            const tbody = document.getElementById('table-all-body');
+            
+            if (regime === 'trimestral') {
+                thead.innerHTML = `
+                    <tr class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <th class="py-3.5 px-4 w-12 text-center">Nº</th>
+                        <th class="py-3.5 px-4">Estudante</th>
+                        <th class="py-3.5 px-4">Disciplina</th>
+                        <th class="py-3.5 px-3 text-center bg-amber-50/50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-300">1º Trim (1ªMTF)</th>
+                        <th class="py-3.5 px-3 text-center bg-orange-50/50 dark:bg-orange-950/30 text-orange-900 dark:text-orange-300">2º Trim (2ªMTF)</th>
+                        <th class="py-3.5 px-3 text-center bg-purple-50/50 dark:bg-purple-950/30 text-purple-900 dark:text-purple-300">3º Trim (3ªMTF)</th>
+                        <th class="py-3.5 px-3 text-center bg-brand-50/60 dark:bg-brand-950/40 text-brand-900 dark:text-brand-300">Média Anual (MA)</th>
+                        <th class="py-3.5 px-3 text-center">Faltas</th>
+                        <th class="py-3.5 px-4 text-center">Situação</th>
+                    </tr>
+                `;
+            } else {
+                const bimCols = regime === 'bimestral' ? `
+                    <th class="py-3.5 px-3 text-center">1º Bim</th>
+                    <th class="py-3.5 px-3 text-center">2º Bim</th>
+                ` : '';
+                const bimCols2 = regime === 'bimestral' ? `
+                    <th class="py-3.5 px-3 text-center">3º Bim</th>
+                    <th class="py-3.5 px-3 text-center">4º Bim</th>
+                ` : '';
+
+                thead.innerHTML = `
+                    <tr class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <th class="py-3.5 px-4">Estudante / Turma</th>
+                        <th class="py-3.5 px-4">Disciplina</th>
+                        ${bimCols}
+                        <th class="py-3.5 px-3 text-center bg-amber-50/50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-300">Média 1º Sem</th>
+                        ${bimCols2}
+                        <th class="py-3.5 px-3 text-center bg-orange-50/50 dark:bg-orange-950/30 text-orange-900 dark:text-orange-300">Média 2º Sem</th>
+                        <th class="py-3.5 px-3 text-center bg-brand-50/60 dark:bg-brand-950/40 text-brand-900 dark:text-brand-300">Média Anual</th>
+                        <th class="py-3.5 px-4 text-center">Situação</th>
+                    </tr>
+                `;
+            }
+
+            if (records.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-500 dark:text-slate-400">Nenhum estudante encontrado com os filtros atuais.</td></tr>`;
+                return;
+            }
+
+            const sorted = [...records].sort((a, b) => (a.num || 999) - (b.num || 999) || a.aluno.localeCompare(b.aluno));
+
+            tbody.innerHTML = sorted.map(r => {
+                let statusBadge = '';
+                if (r.recAnual) {
+                    statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70">Rec. Anual</span>`;
+                } else if (r.recP1 || r.recP2 || r.recP3) {
+                    const failedPeriods = [];
+                    if (r.recP1) failedPeriods.push(regime === 'trimestral' ? '1ºT' : '1ºS');
+                    if (r.recP2) failedPeriods.push(regime === 'trimestral' ? '2ºT' : '2ºS');
+                    if (r.recP3) failedPeriods.push('3ºT');
+                    statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70">Rec. ${failedPeriods.join(', ')}</span>`;
+                } else {
+                    statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">Aprovado</span>`;
+                }
+
+                if (regime === 'trimestral') {
+                    return `
+                        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
+                            <td class="py-3 px-4 text-center text-xs font-semibold text-slate-400 dark:text-slate-500">${escapeHTML(r.num || '-')}</td>
+                            <td class="py-3 px-4">
+                                <div class="font-semibold text-slate-900 dark:text-slate-100">${escapeHTML(r.aluno)}</div>
+                                <div class="text-[11px] text-slate-400 dark:text-slate-500">${escapeHTML(r.turma)}</div>
+                            </td>
+                            <td class="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">${escapeHTML(r.disciplina)}</td>
+                            <td class="py-3 px-3 text-center bg-amber-50/20 dark:bg-amber-950/15">${formatGradeBadge(r.p1, passingGrade, true)}</td>
+                            <td class="py-3 px-3 text-center bg-orange-50/20 dark:bg-orange-950/15">${formatGradeBadge(r.p2, passingGrade, true)}</td>
+                            <td class="py-3 px-3 text-center bg-purple-50/20 dark:bg-purple-950/15">${formatGradeBadge(r.p3, passingGrade, true)}</td>
+                            <td class="py-3 px-3 text-center bg-brand-50/30 dark:bg-brand-950/20">${formatGradeBadge(r.medAnual, passingGrade, true)}</td>
+                            <td class="py-3 px-3 text-center text-xs font-medium text-slate-500 dark:text-slate-400">${escapeHTML(r.tgf ?? 0)}</td>
+                            <td class="py-3 px-4 text-center">${statusBadge}</td>
+                        </tr>
+                    `;
+                } else {
+                    const bimCells1 = regime === 'bimestral' ? `
+                        <td class="py-3 px-3 text-center">${formatGradeBadge(r.b1, passingGrade)}</td>
+                        <td class="py-3 px-3 text-center">${formatGradeBadge(r.b2, passingGrade)}</td>
+                    ` : '';
+                    const bimCells2 = regime === 'bimestral' ? `
+                        <td class="py-3 px-3 text-center">${formatGradeBadge(r.b3, passingGrade)}</td>
+                        <td class="py-3 px-3 text-center">${formatGradeBadge(r.b4, passingGrade)}</td>
+                    ` : '';
+
+                    return `
+                        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
+                            <td class="py-3 px-4">
+                                <div class="font-semibold text-slate-900 dark:text-slate-100">${escapeHTML(r.aluno)}</div>
+                                <div class="text-xs text-slate-400 dark:text-slate-500">${escapeHTML(r.turma)}</div>
+                            </td>
+                            <td class="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">${escapeHTML(r.disciplina)}</td>
+                            ${bimCells1}
+                            <td class="py-3 px-3 text-center bg-amber-50/30 dark:bg-amber-950/15">${formatGradeBadge(r.p1, passingGrade, true)}</td>
+                            ${bimCells2}
+                            <td class="py-3 px-3 text-center bg-orange-50/30 dark:bg-orange-950/15">${formatGradeBadge(r.p2, passingGrade, true)}</td>
+                            <td class="py-3 px-3 text-center bg-brand-50/40 dark:bg-brand-950/20">${formatGradeBadge(r.medAnual, passingGrade, true)}</td>
+                            <td class="py-3 px-4 text-center">${statusBadge}</td>
+                        </tr>
+                    `;
+                }
+            }).join('');
+        }
+
+        function renderRecoveryCards(records, passingGrade, mode, regime) {
+            const banner = document.getElementById('recovery-header-banner');
+            const grid = document.getElementById('recovery-cards-grid');
+            const periodLabel = regime === 'trimestral' ? 'Trimestre' : 'Semestre';
+
+            const actionButtonsHtml = `
+                <div class="flex flex-wrap items-center gap-2 mt-3 sm:mt-0 shrink-0">
+                    <button onclick="exportPeriodCSV('${escapeHTML(mode)}', true)" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white/90 dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-black/10 dark:border-slate-700 rounded-lg shadow-sm transition-colors">
+                        <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"></i>
+                        <span>Exportar CSV</span>
+                    </button>
+                    <button onclick="printPeriodReport('${escapeHTML(mode)}', true, false)" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-900 dark:bg-brand-600 hover:bg-slate-800 dark:hover:bg-brand-500 text-white rounded-lg shadow-sm transition-colors">
+                        <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+                        <span>Salvar PDF / Imprimir</span>
+                    </button>
+                </div>
+            `;
+
+            let targetRecords = [];
+            if (mode === 'p1') {
+                banner.className = 'mb-5 p-4 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+                banner.innerHTML = `
+                    <div class="flex items-start gap-3">
+                        <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"></i>
+                        <div>
+                            <h4 class="font-bold text-sm">Recuperação do 1º ${periodLabel} (Média &lt; ${passingGrade.toFixed(1)})</h4>
+                            <p class="text-xs text-amber-800 dark:text-amber-300/80 mt-0.5">Estudantes que ficaram abaixo da média mínima no 1º ${periodLabel.toLowerCase()}.</p>
+                        </div>
+                    </div>
+                    ${actionButtonsHtml}
+                `;
+                targetRecords = records.filter(r => r.recP1);
+            } else if (mode === 'p2') {
+                banner.className = 'mb-5 p-4 rounded-xl border border-orange-200 dark:border-orange-800/60 bg-orange-50/80 dark:bg-orange-950/40 text-orange-900 dark:text-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+                banner.innerHTML = `
+                    <div class="flex items-start gap-3">
+                        <i data-lucide="alert-circle" class="w-5 h-5 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5"></i>
+                        <div>
+                            <h4 class="font-bold text-sm">Recuperação do 2º ${periodLabel} (Média &lt; ${passingGrade.toFixed(1)})</h4>
+                            <p class="text-xs text-orange-800 dark:text-orange-300/80 mt-0.5">Estudantes que ficaram abaixo da média mínima no 2º ${periodLabel.toLowerCase()}.</p>
+                        </div>
+                    </div>
+                    ${actionButtonsHtml}
+                `;
+                targetRecords = records.filter(r => r.recP2);
+            } else if (mode === 'p3') {
+                banner.className = 'mb-5 p-4 rounded-xl border border-purple-200 dark:border-purple-800/60 bg-purple-50/80 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+                banner.innerHTML = `
+                    <div class="flex items-start gap-3">
+                        <i data-lucide="clock-alert" class="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5"></i>
+                        <div>
+                            <h4 class="font-bold text-sm">Recuperação do 3º Trimestre (3ª MTF &lt; ${passingGrade.toFixed(1)})</h4>
+                            <p class="text-xs text-purple-800 dark:text-purple-300/80 mt-0.5">Estudantes com rendimento abaixo da média no 3º trimestre letivo.</p>
+                        </div>
+                    </div>
+                    ${actionButtonsHtml}
+                `;
+                targetRecords = records.filter(r => r.recP3);
+            } else if (mode === 'anual') {
+                banner.className = 'mb-5 p-4 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/80 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+                banner.innerHTML = `
+                    <div class="flex items-start gap-3">
+                        <i data-lucide="x-octagon" class="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5"></i>
+                        <div>
+                            <h4 class="font-bold text-sm">Recuperação Final / Anual (Média Anual &lt; ${passingGrade.toFixed(1)})</h4>
+                            <p class="text-xs text-rose-800 dark:text-rose-300/80 mt-0.5">Estudantes que encerraram com Média Anual (MA) abaixo da nota de corte e precisam de Prova Final (PF).</p>
+                        </div>
+                    </div>
+                    ${actionButtonsHtml}
+                `;
+                targetRecords = records.filter(r => r.recAnual);
+            }
+
+            if (targetRecords.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-12 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                        <div class="w-12 h-12 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-3">
+                            <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+                        </div>
+                        <h4 class="font-bold text-slate-900 dark:text-white">Nenhum estudante em recuperação neste período!</h4>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Todos os alunos filtrados atingiram a média mínima de ${passingGrade.toFixed(1)}.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const groupedByStudent = {};
+            targetRecords.forEach(r => {
+                if (!groupedByStudent[r.aluno]) {
+                    groupedByStudent[r.aluno] = {
+                        num: r.num,
+                        aluno: r.aluno,
+                        turma: r.turma,
+                        items: []
+                    };
+                }
+                groupedByStudent[r.aluno].items.push(r);
+            });
+
+            const studentsList = Object.values(groupedByStudent).sort((a, b) => (a.num || 999) - (b.num || 999) || a.aluno.localeCompare(b.aluno));
+
+            grid.innerHTML = studentsList.map(st => {
+                const badgeColors = {
+                    p1: 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300',
+                    p2: 'bg-orange-100 dark:bg-orange-950/80 text-orange-800 dark:text-orange-300',
+                    p3: 'bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300',
+                    anual: 'bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300'
+                };
+                
+                const itemsHtml = st.items.map(item => {
+                    let gradeToShow = item.medAnual;
+                    if (mode === 'p1') gradeToShow = item.p1;
+                    else if (mode === 'p2') gradeToShow = item.p2;
+                    else if (mode === 'p3') gradeToShow = item.p3;
+
+                    const diff = (passingGrade - gradeToShow).toFixed(1);
+
+                    return `
+                        <div class="flex items-center justify-between py-2 px-3 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-100 dark:border-slate-700/70">
+                            <div>
+                                <span class="text-xs font-bold text-slate-800 dark:text-slate-100 block">${escapeHTML(item.disciplina)}</span>
+                                <span class="block text-[11px] text-slate-400 dark:text-slate-400">Faltam ${diff} pts para média</span>
+                            </div>
+                            <div class="text-right">
+                                <span class="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/60">
+                                    Nota: ${gradeToShow.toFixed(1)}
+                                </span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+                                <div>
+                                    <div class="flex items-center gap-1.5">
+                                        ${st.num ? `<span class="text-xs font-bold text-slate-400 dark:text-slate-500">#${escapeHTML(st.num)}</span>` : ''}
+                                        <h4 class="font-bold text-slate-900 dark:text-white text-sm">${escapeHTML(st.aluno)}</h4>
+                                    </div>
+                                    <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400 block mt-0.5">${escapeHTML(st.turma)}</span>
+                                </div>
+                                <span class="px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${badgeColors[mode]}">
+                                    ${st.items.length} ${st.items.length === 1 ? 'matéria' : 'matérias'}
+                                </span>
+                            </div>
+                            <div class="space-y-2">
+                                ${itemsHtml}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // CENTRAL DE EXPORTAÇÃO POR TRIMESTRE / PERÍODO (CSV E PDF)
+        // ==========================================
+        function openExportModal(defaultTab = 'p1') {
+            if (processedRecords.length === 0) {
+                showToast('Carregue um boletim antes de exportar relatórios.', 'warning');
+                return;
+            }
+
+            selectedExportPeriod = defaultTab === 'all' ? 'p1' : defaultTab;
+            renderExportModalOptions();
+            openModal('modal-export');
+            lucide.createIcons();
+        }
+
+        function renderExportModalOptions() {
+            const regime = document.getElementById('school-regime').value;
+            const container = document.getElementById('export-period-options');
+
+            const options = regime === 'trimestral' ? [
+                { id: 'p1', title: '1º Trimestre (1ª MTF)', dotColor: 'bg-amber-500' },
+                { id: 'p2', title: '2º Trimestre (2ª MTF)', dotColor: 'bg-orange-500' },
+                { id: 'p3', title: '3º Trimestre (3ª MTF)', dotColor: 'bg-purple-500' },
+                { id: 'anual', title: 'Resultado Anual (MA)', dotColor: 'bg-rose-500' },
+                { id: 'all', title: 'Boletim Completo (Todos)', dotColor: 'bg-brand-600', full: true }
+            ] : [
+                { id: 'p1', title: '1º Semestre', dotColor: 'bg-amber-500' },
+                { id: 'p2', title: '2º Semestre', dotColor: 'bg-orange-500' },
+                { id: 'anual', title: 'Resultado Anual (MA)', dotColor: 'bg-rose-500' },
+                { id: 'all', title: 'Boletim Completo (Todos)', dotColor: 'bg-brand-600' }
+            ];
+
+            if (!options.some(o => o.id === selectedExportPeriod)) {
+                selectedExportPeriod = 'p1';
+            }
+
+            container.innerHTML = options.map(opt => {
+                const isSelected = selectedExportPeriod === opt.id;
+                const activeClasses = isSelected 
+                    ? 'border-brand-600 dark:border-brand-400 bg-brand-50/70 dark:bg-brand-950/60 ring-1 ring-brand-600 dark:ring-brand-400 text-brand-900 dark:text-brand-200' 
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200';
+
+                return `
+                    <button type="button" onclick="selectExportPeriod('${opt.id}')" 
+                        class="${opt.full ? 'sm:col-span-2' : ''} flex items-center justify-between p-3 rounded-xl border text-left transition-all ${activeClasses}">
+                        <span class="text-xs font-bold">${opt.title}</span>
+                        <span class="w-2.5 h-2.5 rounded-full ${opt.dotColor}"></span>
+                    </button>
+                `;
+            }).join('');
+
+            const scopeRadios = document.querySelectorAll('input[name="export-scope"]');
+            if (selectedExportPeriod === 'all') {
+                scopeRadios.forEach(r => { if (r.value === 'all') r.checked = true; });
+            }
+
+            scopeRadios.forEach(radio => {
+                radio.onchange = updateExportPreviewCount;
+            });
+            updateExportPreviewCount();
+        }
+
+        function selectExportPeriod(periodId) {
+            selectedExportPeriod = periodId;
+            if (periodId !== 'all') {
+                const recRadio = document.querySelector('input[name="export-scope"][value="recovery"]');
+                if (recRadio) recRadio.checked = true;
+            }
+            renderExportModalOptions();
+        }
+
+        function updateExportPreviewCount() {
+            const scope = document.querySelector('input[name="export-scope"]:checked')?.value || 'recovery';
+            const onlyRecovery = scope === 'recovery';
+            const data = getPeriodDataset(selectedExportPeriod, onlyRecovery);
+            document.getElementById('export-preview-count').textContent = `${data.records.length} ${data.records.length === 1 ? 'registro' : 'registros'}`;
+        }
+
+        function executeModalExport(format) {
+            const scope = document.querySelector('input[name="export-scope"]:checked')?.value || 'recovery';
+            const onlyRecovery = scope === 'recovery';
+            closeModal('modal-export');
+
+            if (format === 'csv') {
+                exportPeriodCSV(selectedExportPeriod, onlyRecovery);
+            } else if (format === 'preview') {
+                printPeriodReport(selectedExportPeriod, onlyRecovery, true);
+            } else {
+                printPeriodReport(selectedExportPeriod, onlyRecovery, false);
+            }
+        }
+
+        function getPeriodDataset(period, onlyRecovery = true) {
+            const filtered = getFilteredRecords();
+            const regime = document.getElementById('school-regime').value;
+            const passingGrade = parseFloat(document.getElementById('passing-grade').value) || 6.0;
+            const periodWord = regime === 'trimestral' ? 'Trimestre' : 'Semestre';
+
+            let title = 'Boletim Completo da Turma';
+            let shortFile = 'boletim_completo';
+            let gradeLabel = 'Média Anual';
+            let records = [...filtered];
+
+            if (period === 'p1') {
+                title = `Relatório do 1º ${periodWord}`;
+                shortFile = regime === 'trimestral' ? 'relatorio_1_trimestre' : 'relatorio_1_semestre';
+                gradeLabel = regime === 'trimestral' ? 'Nota 1º Trim (1ªMTF)' : 'Média 1º Semestre';
+                if (onlyRecovery) records = records.filter(r => r.recP1);
+            } else if (period === 'p2') {
+                title = `Relatório do 2º ${periodWord}`;
+                shortFile = regime === 'trimestral' ? 'relatorio_2_trimestre' : 'relatorio_2_semestre';
+                gradeLabel = regime === 'trimestral' ? 'Nota 2º Trim (2ªMTF)' : 'Média 2º Semestre';
+                if (onlyRecovery) records = records.filter(r => r.recP2);
+            } else if (period === 'p3') {
+                title = 'Relatório do 3º Trimestre';
+                shortFile = 'relatorio_3_trimestre';
+                gradeLabel = 'Nota 3º Trim (3ªMTF)';
+                if (onlyRecovery) records = records.filter(r => r.recP3);
+            } else if (period === 'anual') {
+                title = 'Relatório Final / Anual (MA)';
+                shortFile = 'relatorio_anual_final';
+                gradeLabel = 'Média Anual (MA)';
+                if (onlyRecovery) records = records.filter(r => r.recAnual);
+            } else if (period === 'all' && onlyRecovery) {
+                records = records.filter(r => r.recP1 || r.recP2 || r.recP3 || r.recAnual);
+            }
+
+            records.sort((a, b) => (a.num || 999) - (b.num || 999) || a.aluno.localeCompare(b.aluno));
+
+            return { records, title, shortFile, gradeLabel, passingGrade, regime, onlyRecovery };
+        }
+
+        function downloadTemplateCSV() {
+            const csvContent = 
+                "Aluno;Turma;Disciplina;T1;T2;T3\n" +
+                "ALESSANDRO ABSOLON DA SILVA;1ª SERIE - INTEGRAL-I-B;INTELIGÊNCIA ARTIFICIAL;9.7;8.7;6.8\n" +
+                "CLEDSON FRANCISCO XAVIER NUNES;1ª SERIE - INTEGRAL-I-B;INTELIGÊNCIA ARTIFICIAL;3.3;8.7;6.3\n" +
+                "JOÃO VITOR ABSOLON ALVES DA SILVA;1ª SERIE - INTEGRAL-I-B;INTELIGÊNCIA ARTIFICIAL;3.3;6.3;0.0";
+
+            triggerCSVDownload(csvContent, 'modelo_boletim_trimestral.csv');
+            showToast('Planilha modelo baixada!', 'info');
+        }
+
+        function exportPeriodCSV(period, onlyRecovery = true) {
+            if (processedRecords.length === 0) {
+                showToast('Não há dados para exportar.', 'warning');
+                return;
+            }
+
+            const { records, shortFile, gradeLabel, passingGrade, regime } = getPeriodDataset(period, onlyRecovery);
+
+            if (records.length === 0) {
+                showToast('Nenhum estudante encontrado para os critérios selecionados.', 'warning');
+                return;
+            }
+
+            let headers = [];
+            let rows = [];
+
+            if (period === 'all') {
+                headers = regime === 'trimestral'
+                    ? ['Nº', 'Estudante', 'Turma', 'Disciplina', '1º Trim (1ªMTF)', '2º Trim (2ªMTF)', '3º Trim (3ªMTF)', 'Média Anual (MA)', 'Faltas', 'Situação']
+                    : ['Estudante', 'Turma', 'Disciplina', '1º Semestre', '2º Semestre', 'Média Anual', 'Situação'];
+
+                rows = records.map(r => regime === 'trimestral' ? [
+                    r.num || '',
+                    `"${r.aluno.replace(/"/g, '""')}"`,
+                    `"${r.turma.replace(/"/g, '""')}"`,
+                    `"${r.disciplina.replace(/"/g, '""')}"`,
+                    r.p1.toFixed(1).replace('.', ','),
+                    r.p2.toFixed(1).replace('.', ','),
+                    r.p3.toFixed(1).replace('.', ','),
+                    r.medAnual.toFixed(1).replace('.', ','),
+                    r.tgf ?? 0,
+                    r.recAnual ? 'Recuperação Anual' : ((r.recP1 || r.recP2 || r.recP3) ? 'Rec. Trimestral' : 'Aprovado')
+                ] : [
+                    `"${r.aluno.replace(/"/g, '""')}"`,
+                    `"${r.turma.replace(/"/g, '""')}"`,
+                    `"${r.disciplina.replace(/"/g, '""')}"`,
+                    r.p1.toFixed(1).replace('.', ','),
+                    r.p2.toFixed(1).replace('.', ','),
+                    r.medAnual.toFixed(1).replace('.', ','),
+                    r.recAnual ? 'Recuperação Anual' : 'Aprovado'
+                ]);
+            } else {
+                headers = ['Nº', 'Estudante', 'Turma', 'Disciplina', gradeLabel, 'Média Exigida', 'Pontos Faltantes', 'Faltas', 'Situação no Período'];
+
+                rows = records.map(r => {
+                    let grade = r.medAnual;
+                    if (period === 'p1') grade = r.p1;
+                    else if (period === 'p2') grade = r.p2;
+                    else if (period === 'p3') grade = r.p3;
+
+                    const isRec = grade < passingGrade;
+                    const missing = isRec ? (passingGrade - grade).toFixed(1).replace('.', ',') : '0,0';
+
+                    return [
+                        r.num || '',
+                        `"${r.aluno.replace(/"/g, '""')}"`,
+                        `"${r.turma.replace(/"/g, '""')}"`,
+                        `"${r.disciplina.replace(/"/g, '""')}"`,
+                        grade.toFixed(1).replace('.', ','),
+                        passingGrade.toFixed(1).replace('.', ','),
+                        missing,
+                        r.tgf ?? 0,
+                        isRec ? 'EM RECUPERAÇÃO' : 'APROVADO NO PERÍODO'
+                    ];
+                });
+            }
+
+            const suffix = onlyRecovery && period !== 'all' ? '_recuperacao' : '_completo';
+            const fileName = `${shortFile}${suffix}.csv`;
+            const csvString = '\uFEFF' + [headers.join(';'), ...rows.map(e => e.join(';'))].join('\n');
+            triggerCSVDownload(csvString, fileName);
+            showToast(`Arquivo "${fileName}" exportado com sucesso!`, 'success');
+        }
+
+        function triggerCleanPrint() {
+            closeModal('modal-report-preview');
+            setTimeout(() => {
+                window.print();
+            }, 120);
+        }
+
+        function printPeriodReport(period, onlyRecovery = true, previewOnly = false) {
+            if (processedRecords.length === 0) {
+                showToast('Não há dados para imprimir.', 'warning');
+                return;
+            }
+
+            const { records, title, gradeLabel, passingGrade, regime, onlyRecovery: isRecOnly } = getPeriodDataset(period, onlyRecovery);
+
+            if (records.length === 0) {
+                showToast('Nenhum estudante encontrado para gerar o relatório PDF.', 'warning');
+                return;
+            }
+
+            const schools = [...new Set(records.map(r => r.escola).filter(Boolean))];
+            const classes = [...new Set(records.map(r => r.turma).filter(Boolean))];
+            const subjects = [...new Set(records.map(r => r.disciplina).filter(Boolean))];
+            const nowStr = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+
+            const totalFiltered = getFilteredRecords().length;
+            const recCount = records.filter(r => {
+                if (period === 'p1') return r.recP1;
+                if (period === 'p2') return r.recP2;
+                if (period === 'p3') return r.recP3;
+                if (period === 'anual') return r.recAnual;
+                return r.recAnual;
+            }).length;
+
+            let tableHeaderHtml = '';
+            let tableRowsHtml = '';
+
+            if (period === 'all') {
+                tableHeaderHtml = regime === 'trimestral' ? `
+                    <tr class="bg-slate-100 border-y border-slate-400 text-[11px] font-bold uppercase">
+                        <th class="py-2 px-2 text-center border-r border-slate-300">Nº</th>
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Estudante</th>
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Disciplina</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">1º Trim</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">2º Trim</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">3º Trim</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">Média Anual</th>
+                        <th class="py-2 px-2 text-center">Situação</th>
+                    </tr>
+                ` : `
+                    <tr class="bg-slate-100 border-y border-slate-400 text-[11px] font-bold uppercase">
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Estudante</th>
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Disciplina</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">1º Sem</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">2º Sem</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">Média Anual</th>
+                        <th class="py-2 px-2 text-center">Situação</th>
+                    </tr>
+                `;
+
+                tableRowsHtml = records.map(r => regime === 'trimestral' ? `
+                    <tr class="border-b border-slate-300 text-[11px]">
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300">${escapeHTML(r.num || '-')}</td>
+                        <td class="py-1.5 px-2 font-semibold border-r border-slate-300">${escapeHTML(r.aluno)}</td>
+                        <td class="py-1.5 px-2 border-r border-slate-300">${escapeHTML(r.disciplina)}</td>
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300 ${r.recP1 ? 'font-bold text-rose-700 underline' : ''}">${r.p1.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300 ${r.recP2 ? 'font-bold text-rose-700 underline' : ''}">${r.p2.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300 ${r.recP3 ? 'font-bold text-rose-700 underline' : ''}">${r.p3.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center font-bold border-r border-slate-300 ${r.recAnual ? 'text-rose-700' : ''}">${r.medAnual.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center font-semibold">${r.recAnual ? 'REC. ANUAL' : ((r.recP1 || r.recP2 || r.recP3) ? 'REC. TRIM.' : 'APROVADO')}</td>
+                    </tr>
+                ` : `
+                    <tr class="border-b border-slate-300 text-[11px]">
+                        <td class="py-1.5 px-2 font-semibold border-r border-slate-300">${escapeHTML(r.aluno)}</td>
+                        <td class="py-1.5 px-2 border-r border-slate-300">${escapeHTML(r.disciplina)}</td>
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300">${r.p1.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center border-r border-slate-300">${r.p2.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center font-bold border-r border-slate-300">${r.medAnual.toFixed(1)}</td>
+                        <td class="py-1.5 px-2 text-center font-semibold">${r.recAnual ? 'REC. ANUAL' : 'APROVADO'}</td>
+                    </tr>
+                `).join('');
+            } else {
+                tableHeaderHtml = `
+                    <tr class="bg-slate-100 border-y border-slate-400 text-[11px] font-bold uppercase">
+                        <th class="py-2 px-2 text-center border-r border-slate-300 w-10">Nº</th>
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Estudante</th>
+                        <th class="py-2 px-2 text-left border-r border-slate-300">Disciplina</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">${escapeHTML(gradeLabel)}</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">Faltam</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-300">Faltas</th>
+                        <th class="py-2 px-2 text-center">Situação</th>
+                    </tr>
+                `;
+
+                tableRowsHtml = records.map(r => {
+                    let grade = r.medAnual;
+                    if (period === 'p1') grade = r.p1;
+                    else if (period === 'p2') grade = r.p2;
+                    else if (period === 'p3') grade = r.p3;
+
+                    const isRec = grade < passingGrade;
+                    const missing = isRec ? `${(passingGrade - grade).toFixed(1)} pts` : '—';
+
+                    return `
+                        <tr class="border-b border-slate-300 text-[11px]">
+                            <td class="py-1.5 px-2 text-center border-r border-slate-300">${escapeHTML(r.num || '-')}</td>
+                            <td class="py-1.5 px-2 font-semibold border-r border-slate-300">${escapeHTML(r.aluno)}</td>
+                            <td class="py-1.5 px-2 border-r border-slate-300">${escapeHTML(r.disciplina)}</td>
+                            <td class="py-1.5 px-2 text-center font-bold border-r border-slate-300 ${isRec ? 'text-rose-700' : ''}">${grade.toFixed(1)}</td>
+                            <td class="py-1.5 px-2 text-center border-r border-slate-300">${missing}</td>
+                            <td class="py-1.5 px-2 text-center border-r border-slate-300">${escapeHTML(r.tgf ?? 0)}</td>
+                            <td class="py-1.5 px-2 text-center font-bold">${isRec ? 'EM RECUPERAÇÃO' : 'APROVADO'}</td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            const gradId = previewOnly ? 'eduLogoGradPreviewSheet' : 'eduLogoGradPrintReport';
+
+            const reportHtml = `
+                <div class="p-6 text-slate-900 font-sans bg-white">
+                    <!-- Cabeçalho Oficial com Identidade Visual EduAnalytics -->
+                    <div class="border-2 border-slate-800 rounded-sm overflow-hidden mb-4">
+                        <div class="bg-slate-50 border-b border-slate-300 px-4 py-3 flex items-center justify-between">
+                            <div class="flex items-center gap-3.5">
+                                <svg viewBox="0 0 120 120" class="w-12 h-12 shrink-0" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <defs>
+                                        <linearGradient id="${gradId}" x1="15" y1="105" x2="105" y2="15" gradientUnits="userSpaceOnUse">
+                                            <stop offset="0%" stop-color="#1d4ed8" />
+                                            <stop offset="50%" stop-color="#0ea5e9" />
+                                            <stop offset="100%" stop-color="#10b981" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path d="M60 8L28 21L60 33L92 21L60 8Z" fill="url(#${gradId})" />
+                                    <path d="M40 27V36C40 36 49 42 60 42C71 42 80 36 80 36V27L60 35L40 27Z" fill="url(#${gradId})" />
+                                    <path d="M88 22.5V35" stroke="url(#${gradId})" stroke-width="3" stroke-linecap="round" />
+                                    <circle cx="88" cy="36.5" r="2.5" fill="url(#${gradId})" />
+                                    <path d="M32 39V63C32 82.5 44.5 96.5 60 103C75.5 96.5 88 82.5 88 63V51" stroke="url(#${gradId})" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    <path d="M72 48H47V78H66" stroke="url(#${gradId})" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    <path d="M47 63H68" stroke="url(#${gradId})" stroke-width="6.5" stroke-linecap="round" />
+                                    <path d="M18 98L46 72L60 83L96 42" stroke="url(#${gradId})" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                                    <path d="M80 40H99V59" fill="url(#${gradId})" />
+                                </svg>
+                                <div>
+                                    <div class="flex items-baseline tracking-tight leading-none">
+                                        <span class="text-xl font-extrabold text-blue-950">Edu</span>
+                                        <span class="text-xl font-medium text-blue-900">Analytics</span>
+                                    </div>
+                                    <p class="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500 mt-1">Sistema de Análise de Boletins</p>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <span class="inline-block px-3 py-1 bg-blue-950 text-white text-xs font-bold uppercase tracking-wide rounded-sm">
+                                    ${escapeHTML(title)}
+                                </span>
+                                <p class="text-[10px] text-slate-500 mt-1">Emitido em: <strong>${escapeHTML(nowStr)}</strong></p>
+                            </div>
+                        </div>
+
+                        <!-- Dados da Instituição e Turma -->
+                        <div class="p-4 flex flex-col sm:flex-row justify-between items-start gap-3">
+                            <div>
+                                <h1 class="text-sm font-bold uppercase text-slate-900">${escapeHTML(schools[0] || 'Unidade Escolar')}</h1>
+                                <p class="text-xs text-slate-700 mt-1"><strong>Turma:</strong> ${escapeHTML(classes.join(', '))}</p>
+                                <p class="text-xs text-slate-700"><strong>Disciplina(s):</strong> ${escapeHTML(subjects.join(', '))}</p>
+                            </div>
+                            <div class="sm:text-right text-xs space-y-0.5">
+                                <p class="text-slate-700">Abrangência: <strong>${isRecOnly && period !== 'all' ? 'Somente Alunos em Recuperação' : 'Turma Completa'}</strong></p>
+                                <p class="text-slate-700">Média Mínima de Aprovação: <strong>${passingGrade.toFixed(1)}</strong></p>
+                            </div>
+                        </div>
+
+                        <!-- Resumo Estatístico -->
+                        <div class="flex justify-between text-xs bg-slate-100 px-4 py-2 border-t border-slate-300">
+                            <span>Registros Listados: <strong>${records.length}</strong></span>
+                            <span>Total da Turma: <strong>${totalFiltered}</strong></span>
+                            <span>Em Recuperação no Período: <strong class="text-rose-700">${recCount}</strong></span>
+                        </div>
+                    </div>
+
+                    <!-- Tabela de Resultados -->
+                    <table class="w-full border-collapse border border-slate-400">
+                        <thead>${tableHeaderHtml}</thead>
+                        <tbody>${tableRowsHtml}</tbody>
+                    </table>
+
+                    <!-- Assinaturas e Rodapé Institucional -->
+                    <div class="mt-12 pt-6 grid grid-cols-2 gap-12 text-center text-xs">
+                        <div>
+                            <div class="border-t border-slate-800 pt-1.5 mx-6">
+                                Assinatura do(a) Professor(a)
+                            </div>
+                        </div>
+                        <div>
+                            <div class="border-t border-slate-800 pt-1.5 mx-6">
+                                Assinatura do(a) Coordenador(a) Pedagógico(a)
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mt-6 pt-2 border-t border-slate-200 flex justify-between items-center text-[10px] text-slate-400">
+                        <span>Documento gerado automaticamente via EduAnalytics — Sistema de Análise de Boletins</span>
+                        <span>${escapeHTML(nowStr)}</span>
+                    </div>
+                </div>
+            `;
+
+            const printContainer = document.getElementById('print-report-container');
+            printContainer.innerHTML = reportHtml;
+
+            if (previewOnly) {
+                document.getElementById('report-preview-sheet').innerHTML = reportHtml;
+                openModal('modal-report-preview');
+                lucide.createIcons();
+            } else {
+                // Fecha qualquer modal aberto antes de acionar a janela de impressão do navegador
+                closeModal('modal-export');
+                closeModal('modal-report-preview');
+                closeModal('modal-manual');
+                setTimeout(() => {
+                    window.print();
+                }, 150);
+            }
+        }
+
+        function triggerCSVDownload(content, filename) {
+            const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.setAttribute('href', url);
+            link.setAttribute('download', filename);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+    </script>
+</body>
+</html>
